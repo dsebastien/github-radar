@@ -43,7 +43,9 @@ export function FilterBar({ filters, facets, viewer, repoStatuses, onChange }: P
         filters.assignees.length +
         filters.milestones.length +
         filters.projects.length
-    const isDefault = JSON.stringify(filters) === JSON.stringify(DEFAULT_FILTERS)
+    // Reset clears the filters, not the layout: the board stays a board.
+    const reset = { ...DEFAULT_FILTERS, layout: filters.layout, board: filters.board }
+    const isDefault = JSON.stringify(filters) === JSON.stringify(reset)
 
     return (
         <div className='bg-surface border-line shadow-card rounded-xl border p-3'>
@@ -204,6 +206,15 @@ export function FilterBar({ filters, facets, viewer, repoStatuses, onChange }: P
                         ]}
                     />
                 )}
+                <Segmented
+                    value={filters.layout}
+                    onChange={(layout) => set({ layout })}
+                    ariaLabel='Layout'
+                    options={[
+                        ['list', 'List'],
+                        ['board', 'Board']
+                    ]}
+                />
                 <Select
                     value={filters.sort}
                     onChange={(sort) => set({ sort })}
@@ -215,16 +226,18 @@ export function FilterBar({ filters, facets, viewer, repoStatuses, onChange }: P
                         ['title', 'Title A–Z']
                     ]}
                 />
-                <Select
-                    value={filters.group}
-                    onChange={(group) => set({ group })}
-                    ariaLabel='Group by'
-                    options={[
-                        ['none', 'No grouping'],
-                        ['repo', 'Group by repo'],
-                        ['author', 'Group by author']
-                    ]}
-                />
+                {filters.layout === 'list' && (
+                    <Select
+                        value={filters.group}
+                        onChange={(group) => set({ group })}
+                        ariaLabel='Group by'
+                        options={[
+                            ['none', 'No grouping'],
+                            ['repo', 'Group by repo'],
+                            ['author', 'Group by author']
+                        ]}
+                    />
+                )}
                 <Chip
                     active={filters.hideDrafts}
                     onClick={() => set({ hideDrafts: !filters.hideDrafts })}
@@ -285,7 +298,7 @@ export function FilterBar({ filters, facets, viewer, repoStatuses, onChange }: P
                     <Button
                         variant='ghost'
                         size='sm'
-                        onClick={() => onChange(DEFAULT_FILTERS)}
+                        onClick={() => onChange(reset)}
                         className='ml-auto'
                     >
                         Reset{activeCount > 0 ? ` (${activeCount})` : ''}
@@ -378,14 +391,16 @@ export function FilterBar({ filters, facets, viewer, repoStatuses, onChange }: P
 function Segmented<T extends string>({
     value,
     options,
-    onChange
+    onChange,
+    ariaLabel
 }: {
     value: T
     options: Array<[T, string]>
     onChange: (v: T) => void
+    ariaLabel?: string
 }) {
     return (
-        <div className='bg-well inline-flex rounded-lg p-0.5' role='group'>
+        <div className='bg-well inline-flex rounded-lg p-0.5' role='group' aria-label={ariaLabel}>
             {options.map(([v, label]) => (
                 <button
                     key={v}

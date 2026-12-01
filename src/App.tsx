@@ -1,5 +1,6 @@
 import clsx from 'clsx'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Board } from './components/Board'
 import { BulkBar } from './components/BulkBar'
 import { FilterBar } from './components/FilterBar'
 import { Header } from './components/Header'
@@ -21,6 +22,15 @@ import { Button, GitHubIcon, Spinner } from './components/ui'
 import { usePersistedState } from './hooks/usePersistedState'
 import { useLastVisit } from './hooks/useLastVisit'
 import { useRadar } from './hooks/useRadar'
+import {
+    boardColumns,
+    boardOrder,
+    boardProjects,
+    boardState,
+    chooseProject,
+    planMove,
+    type BoardColumn
+} from './lib/board'
 import { rangeIds } from './lib/bulk'
 import { isTypingTarget, SHORTCUTS, stepId } from './lib/keyboard'
 import { projectOwners } from './lib/projects'
@@ -44,6 +54,7 @@ import {
     DEFAULT_FILTERS,
     DEFAULT_SETTINGS,
     type Filters,
+    type Item,
     type Settings,
     type Source
 } from './lib/types'
@@ -235,6 +246,29 @@ export function App() {
     const limit = page.key === pageKey ? page.limit : PAGE_SIZE
     const visible = useMemo(() => shown.slice(0, limit), [shown, limit])
     const groups = useMemo(() => groupItems(visible, filters.group), [visible, filters.group])
+    // The board layout: every shown item of one project (no paging), in Status columns.
+    const isBoard = filters.layout === 'board'
+    const boardStatus = boardState(shown, {
+        viewer: radar.viewer !== null,
+        projectsAvailable: radar.projectsAvailable,
+        loading: radar.loading
+    })
+    const boardChoices = useMemo(() => (isBoard ? boardProjects(shown) : []), [isBoard, shown])
+    const boardProject =
+        isBoard && boardStatus === 'ready' ? chooseProject(boardChoices, filters.board) : null
+    const boardDetails =
+        (boardProject && radar.projects?.find((p) => p.id === boardProject.id)) || null
+    const columns = useMemo(
+        () => (boardProject ? boardColumns(shown, boardProject.id, boardDetails) : []),
+        [shown, boardProject, boardDetails]
+    )
+    const boardIds = useMemo(() => boardOrder(columns), [columns])
+    // The Status options come with the viewer's projects, loaded when the board shows.
+    const { viewer: radarViewer, projectsAvailable, loadProjects } = radar
+    useEffect(() => {
+        if (isBoard && radarViewer && projectsAvailable !== false)
+            loadProjects().catch(() => undefined)
+    }, [isBoard, radarViewer, projectsAvailable, loadProjects])
     // Collapsed groups, remembered per grouping mode.
     const [collapsed, setCollapsed] = usePersistedState<Record<string, string[]>>(
         'collapsedGroups',
@@ -317,7 +351,9 @@ export function App() {
         () => radar.items.filter((i) => checked.has(i.id)),
         [radar.items, checked]
     )
-    const shownIds = useMemo(() => shown.map((i) => i.id), [shown])
+    // Ids in display order: the board leaves out items that are not in its project.
+    const listIds = useMemo(() => shown.map((i) => i.id), [shown])
+    const shownIds = isBoard ? boardIds : listIds
     const toggleChecked = (id: number, range: boolean) => {
         setChecked((prev) => {
             const next = new Set(prev)
@@ -333,12 +369,15 @@ export function App() {
         })
         setAnchor(id)
     }
-    const allShownChecked = shown.length > 0 && shown.every((i) => checked.has(i.id))
+    const allShownChecked = shownIds.length > 0 && shownIds.every((id) => checked.has(id))
     // Keyboard navigation over the cards in display order (collapsed groups skipped).
     const [activeId, setActiveId] = useState<number | null>(null)
     const navOrder = useMemo(
-        () => groups.flatMap((g) => (collapsedKeys.has(g.key) ? [] : g.items.map((i) => i.id))),
-        [groups, collapsedKeys]
+        () =>
+            isBoard
+                ? boardIds
+                : groups.flatMap((g) => (collapsedKeys.has(g.key) ? [] : g.items.map((i) => i.id))),
+        [isBoard, boardIds, groups, collapsedKeys]
     )
     const keyState = useRef({ navOrder, activeId, selectedId, dialog, shown, viewer: radar.viewer })
     useEffect(() => {
@@ -406,6 +445,57 @@ export function App() {
     }, [activeId])
     const selected =
         selectedId === null ? null : (radar.items.find((i) => i.id === selectedId) ?? null)
+
+    /** Drop on a board column: move the card at once, set the Status, move it back if refused. */
+    const moveOnBoard = (item: Item, to: BoardColumn) => {
+        if (!boardProject) return
+        const move = planMove(item, boardProject.id, to, boardDetails)
+        if (!move) return
+        radar.patchItem(item.id, move.patch)
+        const write =
+            move.optionId === null
+                ? radar.client.clearProjectStatus(move.projectId, move.itemId, move.fieldId)
+                : radar.client.setProjectStatus(
+                      move.projectId,
+                      move.itemId,
+                      move.fieldId,
+                      move.optionId
+                  )
+        write.catch((e: unknown) => {
+            radar.patchItem(item.id, move.revert)
+            toast(
+                `GitHub refused to move ${item.repo}#${item.number} to ${to.name}, so it moved back: ${
+                    e instanceof Error ? e.message : String(e)
+                }`
+            )
+        })
+    }
+
+    const card = (item: Item) => (
+        <ItemCard
+            key={item.id}
+            item={item}
+            viewerLogin={radar.viewer?.login ?? null}
+            now={now}
+            fresh={isNew(item, lastVisit)}
+            active={item.id === activeId}
+            selected={item.id === selectedId}
+            onSelect={() => {
+                setSelectedId(item.id)
+                setActiveId(item.id)
+            }}
+            checked={checked.has(item.id)}
+            onCheck={radar.viewer ? (range) => toggleChecked(item.id, range) : undefined}
+            onRepoClick={focusRepo}
+            onToast={toast}
+            onLabelClick={(name) =>
+                setFilters((f) => ({
+                    ...f,
+                    labels: f.labels.includes(name) ? f.labels : [...f.labels, name]
+                }))
+            }
+        />
+    )
 
     const login = (t: string, expiresAt: number | null) => {
         setToken(t)
@@ -603,7 +693,7 @@ export function App() {
                                                 Mark all seen
                                             </Button>
                                         )}
-                                    {radar.viewer && shown.length > 0 && (
+                                    {radar.viewer && shownIds.length > 0 && (
                                         <Button
                                             size='sm'
                                             variant='ghost'
@@ -616,7 +706,7 @@ export function App() {
                                         >
                                             {allShownChecked
                                                 ? 'Unselect all'
-                                                : `Select all ${shown.length} shown`}
+                                                : `Select all ${shownIds.length} shown`}
                                         </Button>
                                     )}
                                     <div className='text-muted ml-auto flex items-center gap-2 text-xs'>
@@ -693,7 +783,7 @@ export function App() {
                             />
                         )}
 
-                        {!empty && filters.group !== 'none' && groups.length > 1 && (
+                        {!empty && !isBoard && filters.group !== 'none' && groups.length > 1 && (
                             <div className='text-faint flex items-center justify-end gap-3 text-xs'>
                                 <button
                                     type='button'
@@ -731,6 +821,19 @@ export function App() {
                                     </Button>
                                 )}
                             </div>
+                        ) : isBoard ? (
+                            <Board
+                                state={boardStatus}
+                                projects={boardChoices}
+                                chosen={boardProject}
+                                project={boardDetails}
+                                columns={columns}
+                                canMove={columns.some((c) => c.droppable)}
+                                onChoose={(board) => setFilters((f) => ({ ...f, board }))}
+                                onMove={moveOnBoard}
+                                onLogin={radar.viewer ? null : () => setDialog('login')}
+                                renderCard={card}
+                            />
                         ) : (
                             groups.map((g) => (
                                 <section key={g.key} className='grid gap-2 2xl:grid-cols-2'>
@@ -766,38 +869,7 @@ export function App() {
                                             )}
                                         </h2>
                                     )}
-                                    {!collapsedKeys.has(g.key) &&
-                                        g.items.map((item) => (
-                                            <ItemCard
-                                                key={item.id}
-                                                item={item}
-                                                viewerLogin={radar.viewer?.login ?? null}
-                                                now={now}
-                                                fresh={isNew(item, lastVisit)}
-                                                active={item.id === activeId}
-                                                selected={item.id === selectedId}
-                                                onSelect={() => {
-                                                    setSelectedId(item.id)
-                                                    setActiveId(item.id)
-                                                }}
-                                                checked={checked.has(item.id)}
-                                                onCheck={
-                                                    radar.viewer
-                                                        ? (range) => toggleChecked(item.id, range)
-                                                        : undefined
-                                                }
-                                                onRepoClick={focusRepo}
-                                                onToast={toast}
-                                                onLabelClick={(name) =>
-                                                    setFilters((f) => ({
-                                                        ...f,
-                                                        labels: f.labels.includes(name)
-                                                            ? f.labels
-                                                            : [...f.labels, name]
-                                                    }))
-                                                }
-                                            />
-                                        ))}
+                                    {!collapsedKeys.has(g.key) && g.items.map(card)}
                                 </section>
                             ))
                         )}
@@ -816,7 +888,7 @@ export function App() {
                                 }
                             />
                         )}
-                        {shown.length > visible.length && (
+                        {!isBoard && shown.length > visible.length && (
                             <div className='flex flex-col items-center gap-1 py-4'>
                                 <Button
                                     variant='secondary'

@@ -1,0 +1,178 @@
+import { expect, test, type Page, type Route } from '@playwright/test'
+
+const issue = (id: number, title: string) => ({
+    id,
+    node_id: `N${id}`,
+    number: id,
+    title,
+    html_url: `https://github.com/acme/widgets/issues/${id}`,
+    repository_url: 'https://api.github.com/repos/acme/widgets',
+    state: 'open',
+    draft: false,
+    labels: id === 1 ? [{ name: 'bug', color: 'd73a4a', description: null }] : [],
+    user: { login: 'alice', avatar_url: 'https://example.invalid/a.png', html_url: '' },
+    assignees: [],
+    comments: id,
+    reactions: { total_count: 0 },
+    created_at: '2026-09-01T00:00:00Z',
+    updated_at: `2026-09-2${id}T00:00:00Z`,
+    milestone: null
+})
+
+const ISSUES = [
+    issue(1, 'Crash on startup'),
+    issue(2, 'Add dark mode'),
+    issue(3, 'Document the plugin API'),
+    issue(4, 'Not in any project')
+]
+/** Project item id and Status per issue node id; #4 is in no project. */
+const STATUS: Record<string, string | null> = { N1: 'Todo', N2: 'Todo', N3: 'Done' }
+
+const PROJECT = {
+    id: 'P1',
+    title: 'Roadmap',
+    number: 1,
+    url: 'https://github.com/orgs/acme/projects/1',
+    closed: false,
+    owner: { login: 'acme' },
+    field: {
+        id: 'F1',
+        options: [
+            { id: 'o-todo', name: 'Todo' },
+            { id: 'o-doing', name: 'In progress' },
+            { id: 'o-done', name: 'Done' }
+        ]
+    }
+}
+
+/** A fake api.github.com for a logged-in viewer whose items are in one project. */
+async function mockGitHub(page: Page, mutations: Array<Record<string, unknown>>) {
+    await page.route('https://api.github.com/**', async (route: Route) => {
+        const request = route.request()
+        const url = new URL(request.url())
+        const json = (body: unknown) =>
+            route.fulfill({
+                status: 200,
+                contentType: 'application/json',
+                headers: {
+                    'access-control-allow-origin': '*',
+                    'access-control-allow-headers': '*',
+                    'access-control-expose-headers': '*'
+                },
+                body: JSON.stringify(body)
+            })
+        if (request.method() === 'OPTIONS') return json({})
+        if (url.pathname === '/user')
+            return json({ login: 'alice', avatar_url: '', html_url: '', name: 'Alice' })
+        if (url.pathname === '/user/orgs') return json([])
+        if (url.pathname.endsWith('/repos')) return json([])
+        if (url.pathname === '/search/issues') {
+            const q = url.searchParams.get('q') ?? ''
+            const items = q.includes('@me') || q.includes('is:pull-request') ? [] : ISSUES
+            return json({ total_count: items.length, items })
+        }
+        if (url.pathname === '/graphql') {
+            const { query, variables } = request.postDataJSON() as {
+                query: string
+                variables: Record<string, unknown>
+            }
+            if (query.startsWith('mutation')) {
+                mutations.push(variables)
+                return json({ data: { updateProjectV2ItemFieldValue: { projectV2Item: {} } } })
+            }
+            if (query.includes('projectItems')) {
+                const ids = variables['ids'] as string[]
+                return json({
+                    data: {
+                        nodes: ids.map((id) => ({
+                            id,
+                            projectItems: {
+                                nodes:
+                                    id in STATUS
+                                        ? [
+                                              {
+                                                  id: `PI-${id}`,
+                                                  project: { id: 'P1', title: 'Roadmap' },
+                                                  fieldValueByName: STATUS[id]
+                                                      ? { name: STATUS[id] }
+                                                      : null
+                                              }
+                                          ]
+                                        : []
+                            }
+                        }))
+                    }
+                })
+            }
+            if (query.includes('projectsV2(first: 1)'))
+                return json({
+                    data: {
+                        repositoryOwner: { projectsV2: { totalCount: 1, nodes: [{ id: 'P1' }] } }
+                    }
+                })
+            if (query.includes('projectsV2(first: 50'))
+                return json({
+                    data: {
+                        repositoryOwner: {
+                            projectsV2: { nodes: variables['login'] === 'acme' ? [PROJECT] : [] }
+                        }
+                    }
+                })
+            return json({ data: { nodes: [] } })
+        }
+        return route.fulfill({ status: 404, body: '{}' })
+    })
+}
+
+test('lays out the items of a project in Status columns and moves a card', async ({ page }) => {
+    const errors: string[] = []
+    page.on('pageerror', (e) => errors.push(e.message))
+    const mutations: Array<Record<string, unknown>> = []
+    await mockGitHub(page, mutations)
+    await page.addInitScript(() => {
+        if (!localStorage.getItem('github-radar:token'))
+            localStorage.setItem('github-radar:token', JSON.stringify('ghp_test'))
+    })
+    await page.setViewportSize({ width: 1600, height: 900 })
+
+    await page.goto('/?sources=org:acme')
+    await expect(page.locator('article')).toHaveCount(4)
+
+    await page.getByRole('group', { name: 'Layout' }).getByRole('button', { name: 'Board' }).click()
+    const board = page.getByRole('region', { name: 'Board' })
+    const column = (name: string) => board.locator(`[data-column="${name}"]`)
+    await expect(board.getByRole('group')).toHaveCount(4)
+    await expect(board.getByRole('group', { name: 'No status, 0 items' })).toBeVisible()
+    await expect(board.getByRole('group', { name: 'Todo, 2 items' })).toBeVisible()
+    await expect(board.getByRole('group', { name: 'In progress, 0 items' })).toBeVisible()
+    await expect(board.getByRole('group', { name: 'Done, 1 item' })).toBeVisible()
+    // Items outside the project are not on the board; the group control does not apply.
+    await expect(board.locator('article')).toHaveCount(3)
+    await expect(page.getByRole('button', { name: 'Group by', exact: true })).toBeHidden()
+    await expect(page.locator('#board-project')).toHaveValue('P1')
+    await expect(board.getByRole('link', { name: 'Open on GitHub' })).toHaveAttribute(
+        'href',
+        PROJECT.url
+    )
+
+    // BOARD_SHOT=1 saves a screenshot for a visual check (BOARD_SHOT_PATH, else test-results).
+    if (process.env['BOARD_SHOT'] === '1')
+        await page.screenshot({
+            path: process.env['BOARD_SHOT_PATH'] ?? 'test-results/board.png',
+            fullPage: true
+        })
+
+    // Drag "Crash on startup" from Todo to In progress: the Status is set on GitHub.
+    await column('Todo')
+        .locator('article', { hasText: 'Crash on startup' })
+        .dragTo(column('In progress'))
+    await expect(column('In progress').locator('article')).toContainText('Crash on startup')
+    await expect(board.getByRole('group', { name: 'Todo, 1 item' })).toBeVisible()
+    expect(mutations).toEqual([{ p: 'P1', i: 'PI-N1', f: 'F1', o: 'o-doing' }])
+
+    // The layout is part of the view: it survives a reload.
+    await page.reload()
+    await expect(page.getByRole('region', { name: 'Board' })).toBeVisible()
+
+    expect(errors).toEqual([])
+})

@@ -103,6 +103,8 @@ export type TypeFilter = 'all' | 'issue' | 'pr'
 export type StateFilter = 'open' | 'closed' | 'all'
 export type SortKey = 'updated' | 'created' | 'comments' | 'title'
 export type GroupKey = 'none' | 'repo' | 'author'
+/** How the shown items are laid out: a list, or a board of one project's Status columns. */
+export type Layout = 'list' | 'board'
 export type MineFilter =
     'any' | 'assigned' | 'authored' | 'involved' | 'mentioned' | 'review-requested' | 'commented'
 export type ReviewFilter =
@@ -149,6 +151,9 @@ export interface Filters {
     hiddenSources: string[]
     sort: SortKey
     group: GroupKey
+    layout: Layout
+    /** The project the board shows; '' picks the one with the most shown items. */
+    board: string
 }
 
 export const DEFAULT_FILTERS: Filters = {
@@ -172,7 +177,9 @@ export const DEFAULT_FILTERS: Filters = {
     review: 'any',
     hiddenSources: [],
     sort: 'updated',
-    group: 'none'
+    group: 'none',
+    layout: 'list',
+    board: ''
 }
 
 /** Milestone filter value for items without a milestone. */

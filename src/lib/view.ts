@@ -17,7 +17,8 @@ const ENUMS: Partial<Record<keyof Filters, readonly string[]>> = {
         'ready'
     ],
     sort: ['updated', 'created', 'comments', 'title'],
-    group: ['none', 'repo', 'author']
+    group: ['none', 'repo', 'author'],
+    layout: ['list', 'board']
 }
 
 const KEYS = Object.keys(DEFAULT_FILTERS) as Array<keyof Filters>
@@ -59,7 +60,7 @@ export function parseView(params: URLSearchParams): Partial<Filters> {
 /** Every URL parameter this app reads, so a loaded preset can be removed from the address. */
 export const VIEW_PARAMS: string[] = ['sources', ...KEYS]
 
-/** A link that restores the sources and the whole view (filters, sort, grouping). */
+/** A link that restores the sources and the whole view (filters, sort, grouping, layout). */
 export function shareUrl(base: string, sources: Source[], filters: Filters): string {
     const url = new URL(base)
     const params = serializeView(filters)

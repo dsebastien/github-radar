@@ -351,6 +351,47 @@ describe('GitHubClient.setState', () => {
     })
 })
 
+describe('GitHubClient project Status', () => {
+    const graphql = (answer: unknown) => {
+        const bodies: Array<{ query: string; variables: Record<string, string> }> = []
+        const client = new GitHubClient(
+            't',
+            () => {},
+            (_input, init) => {
+                bodies.push(JSON.parse(init?.body as string) as (typeof bodies)[number])
+                return Promise.resolve(json(200, answer))
+            }
+        )
+        return { bodies, client }
+    }
+    const done = { data: { clearProjectV2ItemFieldValue: { projectV2Item: { id: 'PI' } } } }
+
+    test('clears the Status field of a project item', async () => {
+        const { bodies, client } = graphql(done)
+        await client.clearProjectStatus('P', 'PI', 'F')
+        expect(bodies[0]!.query).toContain('clearProjectV2ItemFieldValue')
+        expect(bodies[0]!.query).toContain('input: { projectId: $p, itemId: $i, fieldId: $f }')
+        expect(bodies[0]!.variables).toEqual({ p: 'P', i: 'PI', f: 'F' })
+    })
+
+    test('sets an option of the Status field', async () => {
+        const { bodies, client } = graphql({ data: { updateProjectV2ItemFieldValue: {} } })
+        await client.setProjectStatus('P', 'PI', 'F', 'O')
+        expect(bodies[0]!.query).toContain('singleSelectOptionId: $o')
+        expect(bodies[0]!.variables).toEqual({ p: 'P', i: 'PI', f: 'F', o: 'O' })
+    })
+
+    test('a refused write throws, even with partial data', async () => {
+        const { client } = graphql({ ...done, errors: [{ message: 'No write access' }] })
+        const refused = await client.clearProjectStatus('P', 'PI', 'F').then(
+            () => null,
+            (e: unknown) => e
+        )
+        expect(refused).toBeInstanceOf(GitHubError)
+        expect((refused as GitHubError).message).toBe('No write access')
+    })
+})
+
 describe('GitHubClient network errors', () => {
     /** What `fetch` rejects with when the network drops, or GitHub answers without CORS headers. */
     const dropped = () => Promise.reject(new TypeError('Failed to fetch'))

@@ -789,6 +789,19 @@ export class GitHubClient {
         )
     }
 
+    /** Remove the Status of a project item (the board's "No status" column). */
+    async clearProjectStatus(projectId: string, itemId: string, fieldId: string): Promise<void> {
+        await this.graphql<unknown>(
+            `mutation($p: ID!, $i: ID!, $f: ID!) {
+  clearProjectV2ItemFieldValue(input: { projectId: $p, itemId: $i, fieldId: $f }) {
+    projectV2Item { id }
+  }
+}`,
+            { p: projectId, i: itemId, f: fieldId },
+            { strict: true }
+        )
+    }
+
     /** Rendered body, comments and whether the viewer already gave a 👍. */
     async detail(item: Item, viewerLogin: string | null): Promise<ItemDetail> {
         const base = `/repos/${item.repo}/issues/${item.number}`

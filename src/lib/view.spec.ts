@@ -30,6 +30,12 @@ describe('serializeView / parseView', () => {
     test('round trip, commas in values included', () => {
         expect({ ...DEFAULT_FILTERS, ...parseView(serializeView(triage)) }).toEqual(triage)
     })
+    test('the layout and the board project round trip', () => {
+        const board: Filters = { ...DEFAULT_FILTERS, layout: 'board', board: 'PVT_kw1' }
+        expect(serializeView(board).toString()).toBe('layout=board&board=PVT_kw1')
+        expect({ ...DEFAULT_FILTERS, ...parseView(serializeView(board)) }).toEqual(board)
+        expect(parseView(new URLSearchParams('layout=grid'))).toEqual({})
+    })
     test('invalid enum values and unknown keys are ignored', () => {
         expect(parseView(new URLSearchParams('type=nope&sort=title&foo=bar'))).toEqual({
             sort: 'title'
@@ -59,6 +65,12 @@ describe('saved views', () => {
         const views = [{ name: 'Triage', filters: older as Filters }]
         expect(activeView(views, { ...triage, hideBots: true })?.name).toBe('Triage')
         expect(activeView(views, triage)).toBeNull()
+    })
+    test('a view saved before layouts existed matches the list layout', () => {
+        const { layout: _, board: __, ...older } = triage
+        const views = [{ name: 'Triage', filters: older as Filters }]
+        expect(activeView(views, triage)?.name).toBe('Triage')
+        expect(activeView(views, { ...triage, layout: 'board' })).toBeNull()
     })
 })
 
