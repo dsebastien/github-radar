@@ -23,13 +23,14 @@ Static, private, and generic: it runs entirely in your browser, talks only to `a
 - **Actions when logged in**: 👍 upvote, comment (Markdown), add/remove labels, assign/unassign yourself, close as completed or not planned / reopen (with confirmation). Items of archived repositories are read-only.
 - **Milestones** (logged in): set or clear an item's milestone from its panel. In bulk, pick a title shared by the selected items' repositories (each option says how many items it applies to) and optionally create it in the repositories that lack it.
 - **Projects** (logged in, with the Projects permission): each card shows its projects and status. Filter by project or "not in any project"; from the item panel or in bulk, add items to a project of any source owner or your own, and set the project's Status field. The project UI hides itself when the token cannot read projects.
+- **Board** (logged in, with the Projects permission): the "List | Board" switch next to sort lays the shown items of one GitHub Project out in its Status columns, after a "No status" column. A picker above the board lists the projects of the shown items, most items first (the busiest one is picked until you choose), with a link to the project on GitHub. Drag a card to another column to set its Status on GitHub (to "No status" to clear it): the card moves at once and moves back with a message if GitHub refuses. Every filter, the sort (order inside a column), noise rule, selection and keyboard shortcut still applies; items in no project, or in another one, are not on the board.
 - **Bulk actions** (logged in): a checkbox on every card (shift-click for a range) or "Select all N shown", then add/remove labels, assign/unassign yourself, or close (completed or not planned, optionally with a remembered comment first, handy to sweep dormant items) / reopen from a sticky bar. Items of archived repositories are skipped. Actions run item by item with a progress counter and a cancel button; failures are listed per item. Options that only fit part of the selection say how many items they apply to.
 - **Keyboard**: `j`/`k` move between cards (and between items while the panel is open), `Enter` opens the panel, `Esc` closes it, `o` opens the item on GitHub, `x` selects it for bulk actions, `/` jumps to search, `s` hides or shows the side panel, `?` lists the shortcuts. Keys are ignored while typing.
 - **Installable**: a web app manifest and a service worker make it installable on desktop and phone. The service worker caches the app shell only (the page, its assets, icons), never API responses; with the item list already in `localStorage`, the installed app opens on the last state instantly, even offline.
 - **Resilience and diagnostics**: a rendering crash shows the error with Reload and "Reset cached items and reload" buttons instead of a blank page. A read that drops (a network blip, or a gateway error on GitHub's side, which the browser reports as "Failed to fetch") is sent again twice before the refresh gives up on it; a write is never sent twice. Settings › Diagnostics lists the rate limit per API resource (core, search, GraphQL), the last errors with timestamps (kept across reloads), the cache size with per-source fetch stamps, and a one-click cache reset.
 - **Persistence**: sources, filters, settings, token and the last result set live in `localStorage`, so the dashboard paints instantly on the next visit and refreshes in the background (interval configurable).
-- **Shareable views**: "Share this view" copies a link carrying the sources and the whole view (filters, sort, grouping), e.g. `?sources=org:knowii-oss&type=pr&review=needs-my-review&group=repo`, so a bookmark restores a triage view. Opening it merges the sources into yours and applies the view.
-- **Saved views**: name the current filters, sort and grouping in the Views panel ("PRs needing review", "dormant issues") and switch between them in one click. Saved in this browser.
+- **Shareable views**: "Share this view" copies a link carrying the sources and the whole view (filters, sort, grouping, layout and board project), e.g. `?sources=org:knowii-oss&type=pr&review=needs-my-review&group=repo`, so a bookmark restores a triage view. Opening it merges the sources into yours and applies the view.
+- **Saved views**: name the current filters, sort, grouping and layout in the Views panel ("PRs needing review", "dormant issues") and switch between them in one click. Saved in this browser.
 - **Collapsible side panel**: the « button on the Sources panel (or the `s` key) hides the sources and views to give the list the full width; a thin rail (a slim bar on narrow screens) brings them back and says how many sources are hidden. The choice is saved in this browser.
 
 ## Logging in
@@ -38,14 +39,14 @@ GitHub Pages is static, so the usual OAuth "Log in with GitHub" flow is not poss
 
 Create one at https://github.com/settings/personal-access-tokens/new with:
 
-| Permission                            | Why                                                                         |
-| ------------------------------------- | --------------------------------------------------------------------------- |
-| Repository access: the repos you want | Private repositories only show up for repos the token can access            |
-| Metadata: read                        | Always on                                                                   |
-| Issues: read and write                | List issues; comment, label, assign, close (read-only is fine to just view) |
-| Pull requests: read and write         | Same, for PRs                                                               |
-| Organization › Members: read          | Discover your organizations automatically                                   |
-| Account and Organization › Projects   | Read and write: project memberships, status, add to project (optional)      |
+| Permission                            | Why                                                                           |
+| ------------------------------------- | ----------------------------------------------------------------------------- |
+| Repository access: the repos you want | Private repositories only show up for repos the token can access              |
+| Metadata: read                        | Always on                                                                     |
+| Issues: read and write                | List issues; comment, label, assign, close (read-only is fine to just view)   |
+| Pull requests: read and write         | Same, for PRs                                                                 |
+| Organization › Members: read          | Discover your organizations automatically                                     |
+| Account and Organization › Projects   | Read and write: project memberships, status, board, add to project (optional) |
 
 ## Running locally
 
