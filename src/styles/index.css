@@ -72,6 +72,13 @@ select:disabled {
     background-clip: text;
     color: transparent;
     filter: drop-shadow(0 0 18px rgba(255, 20, 147, 0.35));
+    /*
+     * The text is painted by the background, which stops at the edge of the box. The last glyph
+     * of a bold word (the "r" of "radar") reaches past it and was cut: widen the painted area
+     * without moving what follows.
+     */
+    padding-inline-end: 0.1em;
+    margin-inline-end: -0.1em;
 }
 
 .hero-wash {
