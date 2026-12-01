@@ -46,7 +46,11 @@ const PROJECT = {
 }
 
 /** A fake api.github.com for a logged-in viewer whose items are in one project. */
-async function mockGitHub(page: Page, mutations: Array<Record<string, unknown>>) {
+async function mockGitHub(
+    page: Page,
+    mutations: Array<Record<string, unknown>>,
+    { refuse = false } = {}
+) {
     await page.route('https://api.github.com/**', async (route: Route) => {
         const request = route.request()
         const url = new URL(request.url())
@@ -78,6 +82,11 @@ async function mockGitHub(page: Page, mutations: Array<Record<string, unknown>>)
             }
             if (query.startsWith('mutation')) {
                 mutations.push(variables)
+                if (refuse)
+                    return json({
+                        data: null,
+                        errors: [{ message: 'Resource not accessible by personal access token' }]
+                    })
                 return json({ data: { updateProjectV2ItemFieldValue: { projectV2Item: {} } } })
             }
             if (query.includes('projectItems')) {
@@ -148,6 +157,8 @@ test('lays out the items of a project in Status columns and moves a card', async
     await expect(board.getByRole('group', { name: 'Done, 1 item' })).toBeVisible()
     // Items outside the project are not on the board; the group control does not apply.
     await expect(board.locator('article')).toHaveCount(3)
+    // The column says the Status: the card does not repeat the board's project.
+    await expect(board.locator('article').first()).not.toContainText('Roadmap')
     await expect(page.getByRole('button', { name: 'Group by', exact: true })).toBeHidden()
     await expect(page.locator('#board-project')).toHaveValue('P1')
     await expect(board.getByRole('link', { name: 'Open on GitHub' })).toHaveAttribute(
@@ -173,6 +184,37 @@ test('lays out the items of a project in Status columns and moves a card', async
     // The layout is part of the view: it survives a reload.
     await page.reload()
     await expect(page.getByRole('region', { name: 'Board' })).toBeVisible()
+
+    expect(errors).toEqual([])
+})
+
+test('a move GitHub refuses goes back, with a message', async ({ page }) => {
+    const errors: string[] = []
+    page.on('pageerror', (e) => errors.push(e.message))
+    const mutations: Array<Record<string, unknown>> = []
+    await mockGitHub(page, mutations, { refuse: true })
+    await page.addInitScript(() => {
+        if (!localStorage.getItem('github-radar:token'))
+            localStorage.setItem('github-radar:token', JSON.stringify('ghp_test'))
+    })
+    await page.setViewportSize({ width: 1600, height: 900 })
+
+    await page.goto('/?sources=org:acme&layout=board')
+    const board = page.getByRole('region', { name: 'Board' })
+    const column = (name: string) => board.locator(`[data-column="${name}"]`)
+    await expect(board.getByRole('group', { name: 'Todo, 2 items' })).toBeVisible()
+    // The Status options are loaded: cards can be dragged.
+    await expect(column('Todo').locator('[draggable="true"]').first()).toBeVisible()
+
+    await column('Todo')
+        .locator('article', { hasText: 'Crash on startup' })
+        .dragTo(column('No status'))
+    await expect(page.getByRole('status')).toContainText('so it moved back')
+    await expect(page.getByRole('status')).toContainText('Resource not accessible')
+    expect(mutations).toEqual([{ p: 'P1', i: 'PI-N1', f: 'F1' }])
+    await expect(board.getByRole('group', { name: 'Todo, 2 items' })).toBeVisible()
+    await expect(board.getByRole('group', { name: 'No status, 0 items' })).toBeVisible()
+    await expect(column('Todo').locator('article', { hasText: 'Crash on startup' })).toBeVisible()
 
     expect(errors).toEqual([])
 })

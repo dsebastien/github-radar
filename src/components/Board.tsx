@@ -1,5 +1,5 @@
 import clsx from 'clsx'
-import { useState, type ReactNode } from 'react'
+import { memo, useCallback, useState, type ReactNode } from 'react'
 import type { BoardColumn, BoardProject, BoardState } from '@/lib/board'
 import type { Item, Project } from '@/lib/types'
 import { pluralize } from '@/lib/utils'
@@ -34,8 +34,14 @@ export function Board({
     onLogin,
     renderCard
 }: Props) {
-    const [dragging, setDragging] = useState<Item | null>(null)
+    // The card being dragged and the column it comes from; the column under it.
+    const [dragging, setDragging] = useState<{ id: number; from: string } | null>(null)
     const [over, setOver] = useState<string | null>(null)
+    const startDrag = useCallback((id: number, from: string) => setDragging({ id, from }), [])
+    const endDrag = useCallback(() => {
+        setDragging(null)
+        setOver(null)
+    }, [])
 
     if (state === 'needs-projects')
         return (
@@ -66,8 +72,7 @@ export function Board({
             </Notice>
         )
 
-    const columnOf = (item: Item) => columns.find((c) => c.items.includes(item))
-    const accepts = (c: BoardColumn) => dragging !== null && c.droppable && columnOf(dragging) !== c
+    const accepts = (c: BoardColumn) => dragging !== null && c.droppable && dragging.from !== c.key
 
     return (
         <section className='space-y-3' aria-label='Board'>
@@ -130,9 +135,9 @@ export function Board({
                         }}
                         onDrop={(e) => {
                             e.preventDefault()
-                            const item = dragging
-                            setDragging(null)
-                            setOver(null)
+                            const from = dragging && columns.find((x) => x.key === dragging.from)
+                            const item = from?.items.find((i) => i.id === dragging?.id)
+                            endDrag()
                             if (item && accepts(c)) onMove(item, c)
                         }}
                     >
@@ -142,35 +147,67 @@ export function Board({
                             </span>
                             <span className='text-faint font-mono text-xs'>{c.items.length}</span>
                         </h2>
-                        <div className='flex min-h-16 flex-col gap-2 overflow-y-auto px-2 pb-2'>
-                            {c.items.map((item) => (
-                                <div
-                                    key={item.id}
-                                    draggable={canMove}
-                                    onDragStart={(e) => {
-                                        e.dataTransfer.effectAllowed = 'move'
-                                        e.dataTransfer.setData('text/plain', String(item.id))
-                                        setDragging(item)
-                                    }}
-                                    onDragEnd={() => {
-                                        setDragging(null)
-                                        setOver(null)
-                                    }}
-                                    className={clsx(
-                                        canMove && 'cursor-grab',
-                                        dragging === item && 'opacity-50'
-                                    )}
-                                >
-                                    {renderCard(item)}
-                                </div>
-                            ))}
-                        </div>
+                        <ColumnBody
+                            columnKey={c.key}
+                            items={c.items}
+                            canMove={canMove}
+                            draggingId={dragging?.from === c.key ? dragging.id : null}
+                            onDragStart={startDrag}
+                            onDragEnd={endDrag}
+                            renderCard={renderCard}
+                        />
                     </div>
                 ))}
             </div>
         </section>
     )
 }
+
+/**
+ * The cards of a column. Memoized: dragging over the board re-renders the column frames
+ * (highlight), not every card.
+ */
+const ColumnBody = memo(function ColumnBody({
+    columnKey,
+    items,
+    canMove,
+    draggingId,
+    onDragStart,
+    onDragEnd,
+    renderCard
+}: {
+    columnKey: string
+    items: Item[]
+    canMove: boolean
+    /** The card of this column being dragged, if any. */
+    draggingId: number | null
+    onDragStart: (id: number, from: string) => void
+    onDragEnd: () => void
+    renderCard: (item: Item) => ReactNode
+}) {
+    return (
+        <div className='flex min-h-16 flex-col gap-2 overflow-y-auto px-2 pb-2'>
+            {items.map((item) => (
+                <div
+                    key={item.id}
+                    draggable={canMove}
+                    onDragStart={(e) => {
+                        e.dataTransfer.effectAllowed = 'move'
+                        e.dataTransfer.setData('text/plain', String(item.id))
+                        onDragStart(item.id, columnKey)
+                    }}
+                    onDragEnd={onDragEnd}
+                    className={clsx(
+                        canMove && 'cursor-grab',
+                        draggingId === item.id && 'opacity-50'
+                    )}
+                >
+                    {renderCard(item)}
+                </div>
+            ))}
+        </div>
+    )
+})
 
 function Notice({ title, children }: { title: string; children: ReactNode }) {
     return (

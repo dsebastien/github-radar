@@ -2,7 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { GitHubClient, GitHubError, LAST_COMMIT_BATCH, type SearchProgress } from '@/lib/github'
 import { applyEnrichment, carryEnrichment, ENRICH_BATCH, needsEnrichment } from '@/lib/enrichment'
 import { itemSources } from '@/lib/filtering'
-import { applyProjects, carryProjects, needsProjects, projectOwners } from '@/lib/projects'
+import {
+    applyProjects,
+    carryProjects,
+    keepPatchedProjects,
+    needsProjects,
+    projectOwners
+} from '@/lib/projects'
 import { effectiveSources, sourceKey } from '@/lib/sources'
 import { recordError } from '@/lib/diagnostics'
 import { load, remove, save, storedSize } from '@/lib/storage'
@@ -198,6 +204,23 @@ export function useRadar(
         recordError(message, 'refresh')
     }, [])
     const abortRef = useRef<AbortController | null>(null)
+    // Memberships patched in the dashboard, by item id, stamped from a counter shared with the
+    // refresh runs: a run keeps the memberships patched after it started (see keepPatchedProjects).
+    const patchClock = useRef(0)
+    const projectPatches = useRef(new Map<number, number>())
+    /** Write a refresh result, keeping the memberships patched since `since`. */
+    const writeCache = useCallback((next: Cache, since: number) => {
+        setCache((current) => {
+            const items = keepPatchedProjects(
+                next.items,
+                current?.items ?? [],
+                (id) => (projectPatches.current.get(id) ?? -1) > since
+            )
+            const merged = items === next.items ? next : { ...next, items }
+            save(CACHE_KEY, merged)
+            return merged
+        })
+    }, [])
     // Keyed by token like the viewer: a new token starts unknown again.
     const [projectsFor, setProjectsFor] = useState<{
         token: string | null
@@ -251,6 +274,7 @@ export function useRadar(
             }
             const controller = new AbortController()
             abortRef.current = controller
+            const started = ++patchClock.current
             setLoading(true)
             setError(null)
             setProgress(null)
@@ -343,8 +367,7 @@ export function useRadar(
                     truncated,
                     invalid
                 }
-                setCache(next)
-                save(CACHE_KEY, next)
+                writeCache(next, started)
 
                 // Archived flags and last pushes, for the "hide archived / dormant" toggles.
                 // Sources that cannot be read stay unstamped, so the next refresh retries them.
@@ -480,9 +503,7 @@ export function useRadar(
                         )
                     }
                     if (items !== next.items || involvement !== next.involvement) {
-                        const enriched = { ...next, items, involvement }
-                        setCache(enriched)
-                        save(CACHE_KEY, enriched)
+                        writeCache({ ...next, items, involvement }, started)
                     }
                 }
             } catch (e: unknown) {
@@ -505,7 +526,8 @@ export function useRadar(
             onAuthError,
             setProjectsAvailable,
             viewer,
-            fail
+            fail,
+            writeCache
         ]
     )
 
@@ -548,6 +570,7 @@ export function useRadar(
     }, [client, effective, viewer, token, projectsState.list])
 
     const patchItem = useCallback((id: number, patch: Partial<Item>) => {
+        if ('projects' in patch) projectPatches.current.set(id, ++patchClock.current)
         setCache((c) => {
             if (!c) return c
             const next = { ...c, items: c.items.map((i) => (i.id === id ? { ...i, ...patch } : i)) }
@@ -561,7 +584,7 @@ export function useRadar(
         const cached = usable?.items ?? []
         if (!loading || !progress || progress.items.length === 0) return cached
         const byId = new Map(cached.map((i) => [i.id, i]))
-        for (const item of progress.items) byId.set(item.id, item)
+        for (const item of progress.items) byId.set(item.id, carry(byId.get(item.id), item))
         return Array.from(byId.values())
     }, [usable, loading, progress])
 

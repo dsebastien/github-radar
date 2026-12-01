@@ -6,7 +6,8 @@ import {
     boardState,
     chooseProject,
     NO_STATUS,
-    planMove
+    planMove,
+    revertMove
 } from './board'
 import type { Item, Project, ProjectLink } from './types'
 
@@ -161,7 +162,7 @@ describe('planMove', () => {
             link('P2', 'x'),
             { ...link('P1', 'Todo'), status: 'Done' }
         ])
-        expect(move!.revert.projects).toEqual(it1.projects)
+        expect(move).toMatchObject({ from: 'Todo', to: 'Done' })
     })
 
     test('to No status: clears the field', () => {
@@ -195,5 +196,28 @@ describe('boardState', () => {
     })
     test('no item in any project', () => {
         expect(boardState([item(1, []), item(2)], base)).toBe('empty')
+    })
+})
+
+describe('revertMove', () => {
+    const it1 = item(1, [link('P2', 'x'), link('P1', 'Todo')])
+    const cols = boardColumns([it1], 'P1', roadmap)
+    const col = (name: string) => cols.find((c) => c.name === name)!
+    const toDoing = planMove(it1, 'P1', col('In progress'), roadmap)!
+    const moved = { ...it1, ...toDoing.patch }
+
+    test('a refused move goes back to the last Status GitHub accepted', () => {
+        expect(revertMove(moved, toDoing, 'Todo')!.projects).toEqual(it1.projects)
+        expect(revertMove(moved, toDoing, null)!.projects![1]!.status).toBeNull()
+    })
+
+    test('a newer move already changed the card: it stays', () => {
+        const toDone = planMove(moved, 'P1', col('Done'), roadmap)!
+        expect(revertMove({ ...moved, ...toDone.patch }, toDoing, 'Todo')).toBeNull()
+    })
+
+    test('the item is gone or left the project: nothing to undo', () => {
+        expect(revertMove(undefined, toDoing, 'Todo')).toBeNull()
+        expect(revertMove({ ...it1, projects: [] }, toDoing, 'Todo')).toBeNull()
     })
 })

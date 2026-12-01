@@ -76,6 +76,26 @@ export function carryProjects(prev: Item | undefined, next: Item): Item {
         : next
 }
 
+/**
+ * A refresh works on a copy of the cache taken at its start. Memberships changed in the
+ * dashboard meanwhile (a Status set from the board or the item panel) would be overwritten by
+ * that copy, and project changes do not bump `updated_at`: keep the current ones instead.
+ */
+export function keepPatchedProjects(
+    fresh: Item[],
+    current: Item[],
+    patched: (id: number) => boolean
+): Item[] {
+    const byId = new Map(current.filter((i) => patched(i.id)).map((i) => [i.id, i]))
+    if (byId.size === 0) return fresh
+    return fresh.map((i) => {
+        const c = byId.get(i.id)
+        return c
+            ? { ...i, projects: c.projects, projectsAt: c.projectsAt, projectsFor: c.projectsFor }
+            : i
+    })
+}
+
 export function toProject(raw: RawProject): Project {
     const field = raw.field?.id && raw.field.options ? raw.field : null
     return {

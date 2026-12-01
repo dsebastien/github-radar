@@ -34,8 +34,10 @@ export interface BoardMove {
     fieldId: string
     /** null clears the Status. */
     optionId: string | null
+    /** The Status before and after the move (null: none). */
+    from: string | null
+    to: string | null
     patch: Pick<Item, 'projects'>
-    revert: Pick<Item, 'projects'>
 }
 
 export function projectLink(item: Item, projectId: string): ProjectLink | undefined {
@@ -125,8 +127,26 @@ export function planMove(
         itemId: link.itemId,
         fieldId: field.fieldId,
         optionId: to.optionId,
-        patch: { projects: links.map((l) => (l === link ? { ...l, status } : l)) },
-        revert: { projects: links }
+        from: link.status,
+        to: status,
+        patch: { projects: links.map((l) => (l === link ? { ...l, status } : l)) }
+    }
+}
+
+/**
+ * Undo a move GitHub refused: back to `confirmed`, the last Status GitHub accepted for the
+ * link. Only while the card still shows this move's Status: a newer move wins, and is undone
+ * by its own failure if it fails too. null when there is nothing to undo.
+ */
+export function revertMove(
+    current: Item | undefined,
+    move: BoardMove,
+    confirmed: string | null
+): Pick<Item, 'projects'> | null {
+    const link = current?.projects?.find((l) => l.itemId === move.itemId)
+    if (!current?.projects || !link || link.status !== move.to) return null
+    return {
+        projects: current.projects.map((l) => (l === link ? { ...l, status: confirmed } : l))
     }
 }
 

@@ -12,7 +12,8 @@ import {
     type RepoChoice
 } from '@/lib/filtering'
 import type { RepoStatus } from '@/lib/noise'
-import { DEFAULT_FILTERS, NO_MILESTONE, NO_PROJECT, type Filters, type Viewer } from '@/lib/types'
+import { NO_MILESTONE, NO_PROJECT, type Filters, type Viewer } from '@/lib/types'
+import { resetFilters } from '@/lib/view'
 import { RepoStatusTag } from './RepoStatusTag'
 import { Avatar, Button, Chip, LabelChip } from './ui'
 
@@ -44,7 +45,7 @@ export function FilterBar({ filters, facets, viewer, repoStatuses, onChange }: P
         filters.milestones.length +
         filters.projects.length
     // Reset clears the filters, not the layout: the board stays a board.
-    const reset = { ...DEFAULT_FILTERS, layout: filters.layout, board: filters.board }
+    const reset = resetFilters(filters)
     const isDefault = JSON.stringify(filters) === JSON.stringify(reset)
 
     return (

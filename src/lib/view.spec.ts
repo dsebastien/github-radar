@@ -2,7 +2,9 @@ import { describe, expect, test } from 'bun:test'
 import {
     activeView,
     FILTERS_VERSION,
+    normalizeView,
     parseView,
+    resetFilters,
     saveView,
     serializeView,
     shareUrl,
@@ -92,5 +94,25 @@ describe('upgradeFilters', () => {
         const params = serializeView({ ...DEFAULT_FILTERS, hideArchived: false, hideBots: false })
         expect(params.toString()).toBe('hideBots=0&hideArchived=0')
         expect(parseView(params)).toEqual({ hideArchived: false, hideBots: false })
+    })
+})
+
+describe('normalizeView / resetFilters', () => {
+    const board: Filters = { ...DEFAULT_FILTERS, layout: 'board', board: 'P1', type: 'pr' }
+    const backToList: Filters = { ...board, layout: 'list' }
+
+    test('the board project is dropped in the list layout only', () => {
+        expect(normalizeView(board)).toBe(board)
+        expect(normalizeView(backToList)).toEqual({ ...backToList, board: '' })
+        expect(serializeView(backToList).toString()).toBe('type=pr')
+    })
+    test('a list view saved before a board project was picked still matches', () => {
+        const views = [{ name: 'PRs', filters: { ...DEFAULT_FILTERS, type: 'pr' as const } }]
+        expect(activeView(views, backToList)?.name).toBe('PRs')
+        expect(activeView(views, board)).toBeNull()
+    })
+    test('reset keeps the layout and the board project', () => {
+        expect(resetFilters(board)).toEqual({ ...DEFAULT_FILTERS, layout: 'board', board: 'P1' })
+        expect(resetFilters(DEFAULT_FILTERS)).toEqual(DEFAULT_FILTERS)
     })
 })

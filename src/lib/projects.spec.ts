@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import {
     applyProjects,
     carryProjects,
+    keepPatchedProjects,
     matchesProjects,
     needsProjects,
     PROJECTS_TTL,
@@ -135,5 +136,34 @@ describe('projectOwners', () => {
                 'Me'
             )
         ).toEqual(['me', 'Acme'])
+    })
+})
+
+describe('keepPatchedProjects', () => {
+    const link = (status: string) => [{ projectId: 'P', itemId: 'PI', title: 'P', status }]
+    test('items patched during a refresh keep their current memberships', () => {
+        const fresh = [
+            item({ id: 1, projects: link('Todo'), projectsAt: 1 }),
+            item({ id: 2, projects: link('Todo'), projectsAt: 1 }),
+            item({ id: 3 })
+        ]
+        const current = [
+            item({ id: 1, projects: link('Done'), projectsAt: 0, projectsFor: 'x' }),
+            item({ id: 2, projects: link('Done') })
+        ]
+        const out = keepPatchedProjects(fresh, current, (id) => id === 1 || id === 3)
+        expect(out[0]).toEqual({
+            ...fresh[0]!,
+            projects: link('Done'),
+            projectsAt: 0,
+            projectsFor: 'x'
+        })
+        // Not patched: the fresh result wins; patched but gone from the cache: unchanged.
+        expect(out[1]).toBe(fresh[1])
+        expect(out[2]).toBe(fresh[2])
+    })
+    test('nothing patched: the same array', () => {
+        const fresh = [item({ id: 1 })]
+        expect(keepPatchedProjects(fresh, fresh, () => false)).toBe(fresh)
     })
 })

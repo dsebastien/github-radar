@@ -29,13 +29,21 @@ import {
     boardState,
     chooseProject,
     planMove,
+    revertMove,
     type BoardColumn
 } from './lib/board'
 import { rangeIds } from './lib/bulk'
 import { isTypingTarget, SHORTCUTS, stepId } from './lib/keyboard'
 import { projectOwners } from './lib/projects'
 import { daysLeft, expiresSoon } from './lib/token'
-import { FILTERS_VERSION, parseView, upgradeFilters, VIEW_PARAMS, type SavedView } from './lib/view'
+import {
+    FILTERS_VERSION,
+    parseView,
+    resetFilters,
+    upgradeFilters,
+    VIEW_PARAMS,
+    type SavedView
+} from './lib/view'
 import { mutedCounts, removeNoise, repoStatus, statusCounts, toggleMuted } from './lib/noise'
 import {
     applyFilters,
@@ -446,13 +454,22 @@ export function App() {
     const selected =
         selectedId === null ? null : (radar.items.find((i) => i.id === selectedId) ?? null)
 
+    // Status writes run one after another per project item; `confirmed` is the last Status
+    // GitHub accepted, where a refused move goes back to.
+    const moveQueues = useRef(new Map<string, { tail: Promise<void>; confirmed: string | null }>())
+    const itemsRef = useRef(radar.items)
+    useEffect(() => {
+        itemsRef.current = radar.items
+    })
     /** Drop on a board column: move the card at once, set the Status, move it back if refused. */
     const moveOnBoard = (item: Item, to: BoardColumn) => {
         if (!boardProject) return
         const move = planMove(item, boardProject.id, to, boardDetails)
         if (!move) return
         radar.patchItem(item.id, move.patch)
-        const write =
+        const queues = moveQueues.current
+        const queue = queues.get(move.itemId) ?? { tail: Promise.resolve(), confirmed: move.from }
+        const send = () =>
             move.optionId === null
                 ? radar.client.clearProjectStatus(move.projectId, move.itemId, move.fieldId)
                 : radar.client.setProjectStatus(
@@ -461,14 +478,28 @@ export function App() {
                       move.fieldId,
                       move.optionId
                   )
-        write.catch((e: unknown) => {
-            radar.patchItem(item.id, move.revert)
-            toast(
-                `GitHub refused to move ${item.repo}#${item.number} to ${to.name}, so it moved back: ${
-                    e instanceof Error ? e.message : String(e)
-                }`
+        const tail: Promise<void> = queue.tail
+            .then(send)
+            .then(
+                () => {
+                    queue.confirmed = move.to
+                },
+                (e: unknown) => {
+                    const current = itemsRef.current.find((i) => i.id === item.id)
+                    const undo = revertMove(current, move, queue.confirmed)
+                    if (undo) radar.patchItem(item.id, undo)
+                    toast(
+                        `GitHub refused to move ${item.repo}#${item.number} to ${to.name}${
+                            undo ? ', so it moved back' : ''
+                        }: ${e instanceof Error ? e.message : String(e)}`
+                    )
+                }
             )
-        })
+            .finally(() => {
+                if (queues.get(move.itemId)?.tail === tail) queues.delete(move.itemId)
+            })
+        queue.tail = tail
+        queues.set(move.itemId, queue)
     }
 
     const card = (item: Item) => (
@@ -488,6 +519,7 @@ export function App() {
             onCheck={radar.viewer ? (range) => toggleChecked(item.id, range) : undefined}
             onRepoClick={focusRepo}
             onToast={toast}
+            hideProject={isBoard ? boardProject?.id : undefined}
             onLabelClick={(name) =>
                 setFilters((f) => ({
                     ...f,
@@ -815,7 +847,7 @@ export function App() {
                                     <Button
                                         size='sm'
                                         className='mt-4'
-                                        onClick={() => setFilters(DEFAULT_FILTERS)}
+                                        onClick={() => setFilters(resetFilters)}
                                     >
                                         Reset filters
                                     </Button>

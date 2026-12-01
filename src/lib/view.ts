@@ -27,7 +27,8 @@ const KEYS = Object.keys(DEFAULT_FILTERS) as Array<keyof Filters>
  * The filters as URL parameters, only where they differ from the defaults. Lists repeat their
  * key (`labels=a&labels=b`) so values may contain commas; booleans are `1`.
  */
-export function serializeView(f: Filters): URLSearchParams {
+export function serializeView(filters: Filters): URLSearchParams {
+    const f = normalizeView(filters)
     const params = new URLSearchParams()
     for (const key of KEYS) {
         const value = f[key]
@@ -72,6 +73,16 @@ export function shareUrl(base: string, sources: Source[], filters: Filters): str
     return url.toString()
 }
 
+/** The board project only matters on the board: in the list layout it is left out. */
+export function normalizeView(f: Filters): Filters {
+    return f.layout === 'list' && f.board !== '' ? { ...f, board: '' } : f
+}
+
+/** The filters "Reset" leads to: the defaults, in the same layout and board project. */
+export function resetFilters(f: Filters): Filters {
+    return { ...DEFAULT_FILTERS, layout: f.layout, board: f.board }
+}
+
 /** Bumped when the stored filters need an upgrade (see upgradeFilters). */
 export const FILTERS_VERSION = 2
 
@@ -102,6 +113,8 @@ export function saveView(views: SavedView[], name: string, filters: Filters): Sa
 
 /** The saved view matching the filters exactly, if any. */
 export function activeView(views: SavedView[], filters: Filters): SavedView | null {
-    const key = JSON.stringify({ ...DEFAULT_FILTERS, ...filters })
-    return views.find((v) => JSON.stringify({ ...DEFAULT_FILTERS, ...v.filters }) === key) ?? null
+    const keyOf = (f: Partial<Filters>) =>
+        JSON.stringify(normalizeView({ ...DEFAULT_FILTERS, ...f }))
+    const key = keyOf(filters)
+    return views.find((v) => keyOf(v.filters) === key) ?? null
 }
