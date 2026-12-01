@@ -10,7 +10,12 @@ const issue = (id: number, title: string) => ({
     state: 'open',
     draft: false,
     labels: id === 1 ? [{ name: 'bug', color: 'd73a4a', description: null }] : [],
-    user: { login: 'alice', avatar_url: 'https://example.invalid/a.png', html_url: '' },
+    // #4 is by someone else, for the author filter.
+    user: {
+        login: id === 4 ? 'bob' : 'alice',
+        avatar_url: 'https://example.invalid/a.png',
+        html_url: ''
+    },
     assignees: [],
     comments: id,
     reactions: { total_count: 0 },
@@ -216,5 +221,33 @@ test('a move GitHub refuses goes back, with a message', async ({ page }) => {
     await expect(board.getByRole('group', { name: 'No status, 0 items' })).toBeVisible()
     await expect(column('Todo').locator('article', { hasText: 'Crash on startup' })).toBeVisible()
 
+    expect(errors).toEqual([])
+})
+
+test('the Authors filter shows everyone but me in one click', async ({ page }) => {
+    const errors: string[] = []
+    page.on('pageerror', (e) => errors.push(e.message))
+    await mockGitHub(page, [])
+    await page.addInitScript(() => {
+        if (!localStorage.getItem('github-radar:token'))
+            localStorage.setItem('github-radar:token', JSON.stringify('ghp_test'))
+    })
+    await page.goto('/?sources=org:acme')
+    const cards = page.locator('article')
+    await expect(cards).toHaveCount(4)
+
+    await page.getByRole('button', { name: 'Authors', exact: true }).click()
+    await page.getByRole('button', { name: 'Everyone but me' }).click()
+    await expect(cards).toHaveCount(1)
+    await expect(cards).toContainText('Not in any project')
+    await expect(page.getByRole('button', { name: 'not by alice ×' })).toBeVisible()
+    expect(
+        await page.evaluate(
+            () => JSON.parse(localStorage.getItem('github-radar:filters') ?? '{}') as unknown
+        )
+    ).toMatchObject({ authors: ['alice'], authorsExcluded: true })
+
+    await page.getByRole('button', { name: 'All authors' }).click()
+    await expect(cards).toHaveCount(4)
     expect(errors).toEqual([])
 })

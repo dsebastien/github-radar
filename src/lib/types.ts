@@ -129,6 +129,11 @@ export interface Filters {
      */
     reposExcluded: boolean
     authors: string[]
+    /**
+     * `authors` names the authors to leave out, not the ones to keep: every other author shows,
+     * also one who opens an item later. Set by "Everyone but me" in the Authors filter.
+     */
+    authorsExcluded: boolean
     assignees: string[]
     /** Milestone titles (matched across repositories), or NO_MILESTONE. */
     milestones: string[]
@@ -164,6 +169,7 @@ export const DEFAULT_FILTERS: Filters = {
     repos: [],
     reposExcluded: false,
     authors: [],
+    authorsExcluded: false,
     assignees: [],
     milestones: [],
     projects: [],

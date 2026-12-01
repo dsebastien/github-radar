@@ -5,8 +5,10 @@ import {
     attentionFlags,
     computeFacets,
     countBySource,
+    everyoneBut,
     groupItems,
     isNew,
+    isAuthorTicked,
     isRepoTicked,
     itemSources,
     matchNames,
@@ -14,6 +16,7 @@ import {
     pruneFilters,
     selectAll,
     sortItems,
+    tickAuthor,
     tickRepos,
     unselectAll,
     type RepoChoice
@@ -326,5 +329,40 @@ describe('selecting many facet values at once', () => {
         expect(pruneFilters(excluded, items, [])).toBe(excluded)
         const kept = { ...DEFAULT_FILTERS, repos: ['o/gone'] }
         expect(pruneFilters(kept, items, []).repos).toEqual([])
+    })
+
+    test('everyone but me leaves out the viewer, also on items that show up later', () => {
+        const ctx = { now: NOW, viewerLogin: 'alice', sources: [] }
+        const items = [
+            item({ id: 1, author: { login: 'Alice', avatar_url: '', html_url: '' } }),
+            item({ id: 2, author: { login: 'bob', avatar_url: '', html_url: '' } }),
+            item({ id: 3, author: null })
+        ]
+        const choice = everyoneBut('alice')
+        expect(choice).toEqual({ authors: ['alice'], authorsExcluded: true })
+        const run = (c: typeof choice) =>
+            applyFilters(items, { ...DEFAULT_FILTERS, ...c }, ctx).map((i) => i.id)
+        expect(run(choice)).toEqual([2, 3])
+        expect(isAuthorTicked(choice, 'ALICE')).toBe(false)
+        expect(isAuthorTicked(choice, 'bob')).toBe(true)
+        // Unticking another author grows the exclusion; ticking the viewer again ends it.
+        const butTwo = tickAuthor(choice, 'bob')
+        expect(butTwo).toEqual({ authors: ['alice', 'bob'], authorsExcluded: true })
+        expect(run(butTwo)).toEqual([3])
+        expect(tickAuthor(tickAuthor(butTwo, 'bob'), 'alice')).toEqual({
+            authors: [],
+            authorsExcluded: false
+        })
+        // Without an exclusion, a click toggles the author in the list to keep.
+        expect(tickAuthor({ authors: [], authorsExcluded: false }, 'bob')).toEqual({
+            authors: ['bob'],
+            authorsExcluded: false
+        })
+    })
+
+    test('pruneFilters keeps an excluded author that has no visible item', () => {
+        const items = [item({ id: 1 })]
+        const excluded = { ...DEFAULT_FILTERS, ...everyoneBut('nobody') }
+        expect(pruneFilters(excluded, items, [])).toBe(excluded)
     })
 })

@@ -4,9 +4,12 @@ import { usePopoverPlacement } from '@/hooks/usePopoverPlacement'
 import {
     ALL_REPOS,
     DORMANT_DAYS,
+    everyoneBut,
+    isAuthorTicked,
     isRepoTicked,
     matchNames,
     NO_REPO_CHOICE,
+    tickAuthor,
     tickRepos,
     type Facets,
     type RepoChoice
@@ -30,6 +33,10 @@ interface Props {
 const MAX_REPO_CHIPS = 5
 /** The Repos filter gets a search field from this many repositories. */
 const REPO_SEARCH_FROM = 8
+
+/** A button that changes a whole filter at once (Select all, Everyone but me). */
+const BULK =
+    'rounded-md bg-white/8 px-2 py-1 text-xs font-semibold whitespace-nowrap hover:bg-white/14 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-white/8'
 
 function toggle(list: string[], value: string): string[] {
     return list.includes(value) ? list.filter((v) => v !== value) : [...list, value]
@@ -111,13 +118,45 @@ export function FilterBar({ filters, facets, viewer, repoStatuses, onChange }: P
                 >
                     <RepoChoices repos={facets.repos} choice={filters} onChange={set} />
                 </Dropdown>
-                <Dropdown label='Authors' count={filters.authors.length}>
+                <Dropdown
+                    label='Authors'
+                    count={filters.authors.length}
+                    badge={filters.authorsExcluded ? `−${filters.authors.length}` : undefined}
+                >
+                    {(viewer || filters.authors.length > 0) && (
+                        <div className='mb-1 flex items-center gap-1.5'>
+                            {viewer && (
+                                <button
+                                    type='button'
+                                    className={BULK}
+                                    disabled={
+                                        filters.authorsExcluded &&
+                                        filters.authors.length === 1 &&
+                                        !isAuthorTicked(filters, viewer.login)
+                                    }
+                                    onClick={() => set(everyoneBut(viewer.login))}
+                                    title='Hide the items you opened. Other authors stay ticked, also new ones.'
+                                >
+                                    Everyone but me
+                                </button>
+                            )}
+                            <button
+                                type='button'
+                                className={BULK}
+                                disabled={filters.authors.length === 0}
+                                onClick={() => set({ authors: [], authorsExcluded: false })}
+                                title='Remove the author filter'
+                            >
+                                All authors
+                            </button>
+                        </div>
+                    )}
                     {facets.authors.length === 0 && <Empty />}
                     {facets.authors.map((a) => (
                         <Row
                             key={a.login}
-                            active={filters.authors.includes(a.login)}
-                            onClick={() => set({ authors: toggle(filters.authors, a.login) })}
+                            active={isAuthorTicked(filters, a.login)}
+                            onClick={() => set(tickAuthor(filters, a.login))}
                             count={a.count}
                         >
                             <Avatar actor={{ ...a, html_url: '' }} size={16} />
@@ -348,9 +387,15 @@ export function FilterBar({ filters, facets, viewer, repoStatuses, onChange }: P
                         <Chip
                             key={`a-${a}`}
                             active
-                            onClick={() => set({ authors: toggle(filters.authors, a) })}
+                            onClick={() => set(tickAuthor(filters, a))}
+                            title={
+                                filters.authorsExcluded
+                                    ? 'Click to show their items again'
+                                    : undefined
+                            }
                         >
-                            by {a} ×
+                            {filters.authorsExcluded ? 'not by ' : 'by '}
+                            {a} ×
                         </Chip>
                     ))}
                     {filters.milestones.map((m) => (
@@ -606,8 +651,7 @@ function RepoChoices({
     const picked = names.filter((n) => isRepoTicked(choice, n)).length
     const ticked = repos.filter((r) => isRepoTicked(choice, r.name)).length
     const untouched = choice.repos.length === 0
-    const bulk =
-        'rounded-md bg-white/8 px-2 py-1 text-xs font-semibold whitespace-nowrap hover:bg-white/14 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-white/8'
+    const bulk = BULK
     return (
         <>
             {/* Sticky offsets start at the panel's content edge: the negative top covers its padding. */}

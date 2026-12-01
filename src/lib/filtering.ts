@@ -124,7 +124,7 @@ export function pruneFilters(f: Filters, items: Item[], sources: Source[]): Filt
         // An exclusion is a standing rule: it stays for when the repository has items again.
         repos: f.reposExcluded ? f.repos : keep(f.repos, repos),
         labels: keep(f.labels, labels),
-        authors: keep(f.authors, authors),
+        authors: f.authorsExcluded ? f.authors : keep(f.authors, authors),
         assignees: keep(f.assignees, assignees),
         milestones: keep(f.milestones, milestones),
         projects: keep(f.projects, projects)
@@ -176,8 +176,10 @@ export function applyFilters(items: Item[], f: Filters, ctx: FilterContext): Ite
             const listed = hasAny([item.repo], f.repos)
             if (f.reposExcluded ? listed : !listed) return false
         }
-        if (f.authors.length > 0 && !hasAny(item.author ? [item.author.login] : [], f.authors))
-            return false
+        if (f.authors.length > 0) {
+            const listed = hasAny(item.author ? [item.author.login] : [], f.authors)
+            if (f.authorsExcluded ? listed : !listed) return false
+        }
         if (
             !hasAny(
                 item.assignees.map((a) => a.login),
@@ -376,5 +378,36 @@ export function tickRepos(choice: RepoChoice, names: string[], on: boolean): Rep
     return {
         repos: add ? selectAll(choice.repos, names) : unselectAll(choice.repos, names),
         reposExcluded: choice.reposExcluded
+    }
+}
+
+/** The author part of the filters: a list, and whether it names who to keep or who to leave out. */
+export type AuthorChoice = Pick<Filters, 'authors' | 'authorsExcluded'>
+
+/** Every author but one (the viewer): a standing exclusion, so a new author shows too. */
+export function everyoneBut(login: string): AuthorChoice {
+    return { authors: [login], authorsExcluded: true }
+}
+
+/** Whether the choice shows this author (its row is ticked in the Authors filter). */
+export function isAuthorTicked(choice: AuthorChoice, login: string): boolean {
+    const key = login.toLowerCase()
+    const listed = choice.authors.some((a) => a.toLowerCase() === key)
+    return choice.authorsExcluded ? !listed : listed
+}
+
+/**
+ * A click on an author row. In an exclusion it leaves the author out or shows them again, and
+ * an exclusion that empties ends; otherwise it adds or removes the author from those to keep.
+ */
+export function tickAuthor(choice: AuthorChoice, login: string): AuthorChoice {
+    const key = login.toLowerCase()
+    const listed = choice.authors.some((a) => a.toLowerCase() === key)
+    const authors = listed
+        ? choice.authors.filter((a) => a.toLowerCase() !== key)
+        : [...choice.authors, login]
+    return {
+        authors,
+        authorsExcluded: choice.authorsExcluded && authors.length > 0
     }
 }
