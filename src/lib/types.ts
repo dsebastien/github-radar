@@ -157,7 +157,7 @@ export interface Filters {
     sort: SortKey
     group: GroupKey
     layout: Layout
-    /** The project the board shows; '' picks the one with the most shown items. */
+    /** The board's column source: '' for the Workflow columns, else a project id. */
     board: string
 }
 

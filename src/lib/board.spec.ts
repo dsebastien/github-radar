@@ -3,11 +3,13 @@ import {
     boardColumns,
     boardOrder,
     boardProjects,
-    boardState,
-    chooseProject,
+    chooseBoard,
     NO_STATUS,
     planMove,
-    revertMove
+    revertMove,
+    workflowColumn,
+    workflowColumns,
+    type WorkflowColumn
 } from './board'
 import type { Item, Project, ProjectLink } from './types'
 
@@ -74,20 +76,99 @@ describe('boardProjects', () => {
     })
 })
 
-describe('chooseProject', () => {
+describe('chooseBoard', () => {
     const list = [
         { id: 'P1', title: 'Roadmap', count: 2 },
         { id: 'P2', title: 'Bugs', count: 1 }
     ]
-    test('the chosen project when it is present', () => {
-        expect(chooseProject(list, 'P2')?.id).toBe('P2')
+    const ok = {
+        viewer: true as boolean | null,
+        projectsAvailable: true as boolean | null,
+        loading: false
+    }
+    const linked = [item(1, [link('P2', null, 'Bugs')])]
+
+    test("'' is the Workflow board, anonymous or not", () => {
+        expect(chooseBoard(list, '', [], ok)).toEqual({ kind: 'workflow' })
+        expect(chooseBoard([], '', [], { ...ok, viewer: false, projectsAvailable: null })).toEqual({
+            kind: 'workflow'
+        })
     })
-    test('automatic, or a project that is gone: the one with the most items', () => {
-        expect(chooseProject(list, '')?.id).toBe('P1')
-        expect(chooseProject(list, 'gone')?.id).toBe('P1')
+    test('a project the shown items are in', () => {
+        expect(chooseBoard(list, 'P2', linked, ok)).toEqual({ kind: 'project', project: list[1]! })
     })
-    test('no project at all', () => {
-        expect(chooseProject([], '')).toBeNull()
+    test('a project that is gone falls back to the Workflow board', () => {
+        expect(chooseBoard(list, 'gone', linked, ok)).toEqual({ kind: 'workflow' })
+    })
+    test('a project, anonymous or without the Projects permission: needs projects', () => {
+        for (const ctx of [
+            { ...ok, viewer: false },
+            { ...ok, projectsAvailable: false }
+        ])
+            expect(chooseBoard(list, 'P1', linked, ctx)).toEqual({ kind: 'needs-projects' })
+    })
+    test('a project while the viewer, the permission or memberships are loading', () => {
+        expect(chooseBoard([], 'P1', [], { ...ok, viewer: null })).toEqual({ kind: 'loading' })
+        expect(chooseBoard([], 'P1', [item(1)], { ...ok, projectsAvailable: null })).toEqual({
+            kind: 'loading'
+        })
+        expect(chooseBoard([], 'P1', [item(1)], { ...ok, loading: true })).toEqual({
+            kind: 'loading'
+        })
+        // Memberships known, the project is not among them: Workflow.
+        expect(chooseBoard([], 'P1', [item(1, [])], { ...ok, loading: true })).toEqual({
+            kind: 'workflow'
+        })
+    })
+})
+
+describe('workflowColumns', () => {
+    const issue = (id: number, over: Partial<Item> = {}): Item => ({ ...item(id), ...over })
+    const pr = (id: number, over: Partial<Item> = {}): Item => issue(id, { type: 'pr', ...over })
+    const review = (r: NonNullable<Item['pr']>['review']) => ({
+        review: r,
+        checks: 'none' as const,
+        mergeable: 'unknown' as const,
+        reviewRequests: [],
+        for: ''
+    })
+    const someone = { login: 'a', avatar_url: '', html_url: '' }
+    const bug = { name: 'bug', color: 'f00', description: null }
+
+    test('each item in the first column that matches', () => {
+        const cases: Array<[Item, WorkflowColumn]> = [
+            [issue(1, { state: 'closed', assignees: [someone] }), 'Done'],
+            [pr(2, { state: 'closed', draft: true }), 'Done'],
+            [pr(3, { draft: true, pr: review('approved') }), 'Draft'],
+            [pr(4, { pr: review('changes_requested') }), 'Changes requested'],
+            [pr(5, { pr: review('approved') }), 'Approved'],
+            [pr(6, { pr: review('review_required') }), 'In review'],
+            [pr(7), 'In review'],
+            [issue(8, { assignees: [someone], labels: [bug] }), 'In progress'],
+            [issue(9), 'Needs triage'],
+            [issue(10, { labels: [bug] }), 'To do']
+        ]
+        for (const [i, name] of cases) expect([i.id, workflowColumn(i)]).toEqual([i.id, name])
+    })
+
+    test('columns in workflow order, empty ones hidden, items kept in their order', () => {
+        const items = [
+            pr(1, { pr: review('approved') }),
+            issue(2),
+            issue(3, { labels: [bug] }),
+            issue(4),
+            pr(5)
+        ]
+        const cols = workflowColumns(items)
+        expect(
+            cols.map((c) => [c.name, c.droppable, c.optionId, c.items.map((i) => i.id)])
+        ).toEqual([
+            ['Needs triage', false, null, [2, 4]],
+            ['To do', false, null, [3]],
+            ['In review', false, null, [5]],
+            ['Approved', false, null, [1]]
+        ])
+        expect(workflowColumns([])).toEqual([])
     })
 })
 
@@ -177,25 +258,6 @@ describe('planMove', () => {
         expect(planMove(it1, 'P1', extra, roadmap)).toBeNull()
         expect(planMove(item(2, []), 'P1', col('Done'), roadmap)).toBeNull()
         expect(planMove(it1, 'P1', col('Done'), { ...roadmap, status: null })).toBeNull()
-    })
-})
-
-describe('boardState', () => {
-    const base = { viewer: true, projectsAvailable: true as boolean | null, loading: false }
-    test('anonymous or no Projects permission: needs a login', () => {
-        expect(boardState([], { ...base, viewer: false })).toBe('needs-projects')
-        expect(boardState([], { ...base, projectsAvailable: false })).toBe('needs-projects')
-    })
-    test('permission unknown, or memberships still loading: loading', () => {
-        expect(boardState([item(1)], { ...base, projectsAvailable: null })).toBe('loading')
-        expect(boardState([item(1)], { ...base, loading: true })).toBe('loading')
-    })
-    test('memberships known from the cache show while the permission is checked', () => {
-        const items = [item(1, [link('P1', null)])]
-        expect(boardState(items, { ...base, projectsAvailable: null })).toBe('ready')
-    })
-    test('no item in any project', () => {
-        expect(boardState([item(1, []), item(2)], base)).toBe('empty')
     })
 })
 

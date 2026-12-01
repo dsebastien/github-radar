@@ -73,12 +73,15 @@ export function shareUrl(base: string, sources: Source[], filters: Filters): str
     return url.toString()
 }
 
-/** The board project only matters on the board: in the list layout it is left out. */
+/**
+ * The board's column source ('' Workflow, else a project id) only matters on the board: in the
+ * list layout it is left out, so it is the Workflow default there.
+ */
 export function normalizeView(f: Filters): Filters {
     return f.layout === 'list' && f.board !== '' ? { ...f, board: '' } : f
 }
 
-/** The filters "Reset" leads to: the defaults, in the same layout and board project. */
+/** The filters "Reset" leads to: the defaults, in the same layout and board column source. */
 export function resetFilters(f: Filters): Filters {
     return { ...DEFAULT_FILTERS, layout: f.layout, board: f.board }
 }

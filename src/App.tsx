@@ -26,10 +26,10 @@ import {
     boardColumns,
     boardOrder,
     boardProjects,
-    boardState,
-    chooseProject,
+    chooseBoard,
     planMove,
     revertMove,
+    workflowColumns,
     type BoardColumn
 } from './lib/board'
 import { rangeIds } from './lib/bulk'
@@ -254,29 +254,39 @@ export function App() {
     const limit = page.key === pageKey ? page.limit : PAGE_SIZE
     const visible = useMemo(() => shown.slice(0, limit), [shown, limit])
     const groups = useMemo(() => groupItems(visible, filters.group), [visible, filters.group])
-    // The board layout: every shown item of one project (no paging), in Status columns.
+    // The board layout, no paging: every shown item in the Workflow columns, or the shown
+    // items of one project in its Status columns.
     const isBoard = filters.layout === 'board'
-    const boardStatus = boardState(shown, {
-        viewer: radar.viewer !== null,
+    const projectsReadable = radar.viewer !== null && radar.projectsAvailable !== false
+    const boardChoices = useMemo(
+        () => (isBoard && projectsReadable ? boardProjects(shown) : []),
+        [isBoard, projectsReadable, shown]
+    )
+    const board = chooseBoard(boardChoices, filters.board, shown, {
+        viewer: radar.viewer ? true : radar.viewerLoading ? null : false,
         projectsAvailable: radar.projectsAvailable,
         loading: radar.loading
     })
-    const boardChoices = useMemo(() => (isBoard ? boardProjects(shown) : []), [isBoard, shown])
-    const boardProject =
-        isBoard && boardStatus === 'ready' ? chooseProject(boardChoices, filters.board) : null
+    const boardProject = isBoard && board.kind === 'project' ? board.project : null
     const boardDetails =
         (boardProject && radar.projects?.find((p) => p.id === boardProject.id)) || null
+    const workflow = isBoard && board.kind === 'workflow'
     const columns = useMemo(
-        () => (boardProject ? boardColumns(shown, boardProject.id, boardDetails) : []),
-        [shown, boardProject, boardDetails]
+        () =>
+            boardProject
+                ? boardColumns(shown, boardProject.id, boardDetails)
+                : workflow
+                  ? workflowColumns(shown)
+                  : [],
+        [shown, boardProject, boardDetails, workflow]
     )
     const boardIds = useMemo(() => boardOrder(columns), [columns])
     // The Status options come with the viewer's projects, loaded when the board shows.
     const { viewer: radarViewer, projectsAvailable, loadProjects } = radar
     useEffect(() => {
-        if (isBoard && radarViewer && projectsAvailable !== false)
+        if (isBoard && filters.board !== '' && radarViewer && projectsAvailable !== false)
             loadProjects().catch(() => undefined)
-    }, [isBoard, radarViewer, projectsAvailable, loadProjects])
+    }, [isBoard, filters.board, radarViewer, projectsAvailable, loadProjects])
     // Collapsed groups, remembered per grouping mode.
     const [collapsed, setCollapsed] = usePersistedState<Record<string, string[]>>(
         'collapsedGroups',
@@ -855,9 +865,8 @@ export function App() {
                             </div>
                         ) : isBoard ? (
                             <Board
-                                state={boardStatus}
+                                choice={board}
                                 projects={boardChoices}
-                                chosen={boardProject}
                                 project={boardDetails}
                                 columns={columns}
                                 canMove={columns.some((c) => c.droppable)}

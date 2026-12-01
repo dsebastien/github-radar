@@ -1,31 +1,33 @@
 import clsx from 'clsx'
 import { memo, useCallback, useState, type ReactNode } from 'react'
-import type { BoardColumn, BoardProject, BoardState } from '@/lib/board'
+import { NO_STATUS, type BoardChoice, type BoardColumn, type BoardProject } from '@/lib/board'
 import type { Item, Project } from '@/lib/types'
 import { pluralize } from '@/lib/utils'
 import { Button, ExternalIcon, Spinner } from './ui'
 
 interface Props {
-    state: BoardState
+    choice: BoardChoice
+    /** Projects offered in the picker after "Workflow"; empty when projects are not readable. */
     projects: BoardProject[]
-    /** The project shown, null unless the state is ready. */
-    chosen: BoardProject | null
     /** The chosen project's details once the viewer's projects are loaded. */
     project: Project | null
     columns: BoardColumn[]
-    /** Cards can be dragged: the project's Status options are known. */
+    /** Cards can be dragged: a project board whose Status options are known. */
     canMove: boolean
-    onChoose: (projectId: string) => void
+    /** '' for the Workflow board, else a project id. */
+    onChoose: (board: string) => void
     onMove: (item: Item, to: BoardColumn) => void
     onLogin: (() => void) | null
     renderCard: (item: Item) => ReactNode
 }
 
-/** The board layout: one project's items in Status columns, moved by drag and drop. */
+/**
+ * The board layout: the Workflow columns (read-only), or one project's items in Status
+ * columns, moved by drag and drop.
+ */
 export function Board({
-    state,
+    choice,
     projects,
-    chosen,
     project,
     columns,
     canMove,
@@ -43,56 +45,54 @@ export function Board({
         setOver(null)
     }, [])
 
-    if (state === 'needs-projects')
+    if (choice.kind === 'needs-projects')
         return (
-            <Notice title='The board needs GitHub Projects.'>
-                The board shows the Status of a GitHub Project. Log in with a token that has the
-                Projects permission (read and write) to see your items in its columns.
-                {onLogin && (
-                    <div>
-                        <Button variant='primary' size='sm' className='mt-4' onClick={onLogin}>
+            <Notice title='This board needs GitHub Projects.'>
+                A project board shows the Status of a GitHub Project. Log in with a token that has
+                the Projects permission (read and write) to see your items in its columns.
+                <div className='mt-4 flex justify-center gap-2'>
+                    {onLogin && (
+                        <Button variant='primary' size='sm' onClick={onLogin}>
                             Log in with a token
                         </Button>
-                    </div>
-                )}
+                    )}
+                    <Button size='sm' onClick={() => onChoose('')}>
+                        Show the Workflow board
+                    </Button>
+                </div>
             </Notice>
         )
-    if (state === 'loading')
+    if (choice.kind === 'loading')
         return (
             <div className='bg-surface border-line text-muted flex items-center justify-center gap-2 rounded-xl border p-10 text-sm'>
                 <Spinner />
                 Loading project memberships…
             </div>
         )
-    if (state === 'empty' || !chosen)
-        return (
-            <Notice title='No item shown is in a project.'>
-                The board lays out the items of one GitHub Project by Status. Add items to a project
-                from the item panel, or loosen the filters.
-            </Notice>
-        )
 
+    const chosen = choice.kind === 'project' ? choice.project.id : ''
     const accepts = (c: BoardColumn) => dragging !== null && c.droppable && dragging.from !== c.key
 
     return (
         <section className='space-y-3' aria-label='Board'>
             <div className='flex flex-wrap items-center gap-2 text-sm'>
                 <label className='text-muted text-xs font-semibold' htmlFor='board-project'>
-                    Project
+                    Columns
                 </label>
                 <select
                     id='board-project'
-                    value={chosen.id}
+                    value={chosen}
                     onChange={(e) => onChoose(e.target.value)}
                     className='bg-well border-line rounded-lg border px-2 py-1.5 text-sm'
                 >
+                    <option value=''>Workflow</option>
                     {projects.map((p) => (
                         <option key={p.id} value={p.id}>
                             ▦ {p.title} ({p.count})
                         </option>
                     ))}
                 </select>
-                {project && (
+                {choice.kind === 'project' && project && (
                     <a
                         href={project.url}
                         target='_blank'
@@ -102,12 +102,19 @@ export function Board({
                         Open on GitHub <ExternalIcon />
                     </a>
                 )}
-                {!canMove && (
-                    <span className='text-faint text-xs'>
-                        {project
-                            ? 'This project has no Status field: cards cannot move.'
-                            : 'Loading the Status options…'}
+                {choice.kind === 'workflow' ? (
+                    <span className='text-muted text-xs'>
+                        Columns come from each item&apos;s state, labels, assignees and review;
+                        dragging cards needs a project board.
                     </span>
+                ) : (
+                    !canMove && (
+                        <span className='text-faint text-xs'>
+                            {project
+                                ? 'This project has no Status field: cards cannot move.'
+                                : 'Loading the Status options…'}
+                        </span>
+                    )
                 )}
             </div>
             <div className='flex gap-3 overflow-x-auto pb-2'>
@@ -142,7 +149,7 @@ export function Board({
                         }}
                     >
                         <h2 className='flex items-center gap-2 px-3 pt-3 pb-2 text-sm font-extrabold'>
-                            <span className={clsx('truncate', c.optionId === null && 'italic')}>
+                            <span className={clsx('truncate', c.key === NO_STATUS && 'italic')}>
                                 {c.name}
                             </span>
                             <span className='text-faint font-mono text-xs'>{c.items.length}</span>

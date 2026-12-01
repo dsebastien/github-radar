@@ -101,6 +101,11 @@ describe('normalizeView / resetFilters', () => {
     const board: Filters = { ...DEFAULT_FILTERS, layout: 'board', board: 'P1', type: 'pr' }
     const backToList: Filters = { ...board, layout: 'list' }
 
+    test('the Workflow board is the default column source: only the layout is written', () => {
+        const workflow: Filters = { ...DEFAULT_FILTERS, layout: 'board' }
+        expect(serializeView(workflow).toString()).toBe('layout=board')
+        expect({ ...DEFAULT_FILTERS, ...parseView(serializeView(workflow)) }).toEqual(workflow)
+    })
     test('the board project is dropped in the list layout only', () => {
         expect(normalizeView(board)).toBe(board)
         expect(normalizeView(backToList)).toEqual({ ...backToList, board: '' })

@@ -155,6 +155,11 @@ test('lays out the items of a project in Status columns and moves a card', async
     await page.getByRole('group', { name: 'Layout' }).getByRole('button', { name: 'Board' }).click()
     const board = page.getByRole('region', { name: 'Board' })
     const column = (name: string) => board.locator(`[data-column="${name}"]`)
+    // The Workflow board first; the project is picked from the list of the items' projects.
+    const picker = page.locator('#board-project')
+    await expect(picker).toHaveValue('')
+    await expect(picker.locator('option[value="P1"]')).toHaveText('▦ Roadmap (3)')
+    await picker.selectOption('P1')
     await expect(board.getByRole('group')).toHaveCount(4)
     await expect(board.getByRole('group', { name: 'No status, 0 items' })).toBeVisible()
     await expect(board.getByRole('group', { name: 'Todo, 2 items' })).toBeVisible()
@@ -170,13 +175,6 @@ test('lays out the items of a project in Status columns and moves a card', async
         'href',
         PROJECT.url
     )
-
-    // BOARD_SHOT=1 saves a screenshot for a visual check (BOARD_SHOT_PATH, else test-results).
-    if (process.env['BOARD_SHOT'] === '1')
-        await page.screenshot({
-            path: process.env['BOARD_SHOT_PATH'] ?? 'test-results/board.png',
-            fullPage: true
-        })
 
     // Drag "Crash on startup" from Todo to In progress: the Status is set on GitHub.
     await column('Todo')
@@ -204,7 +202,7 @@ test('a move GitHub refuses goes back, with a message', async ({ page }) => {
     })
     await page.setViewportSize({ width: 1600, height: 900 })
 
-    await page.goto('/?sources=org:acme&layout=board')
+    await page.goto('/?sources=org:acme&layout=board&board=P1')
     const board = page.getByRole('region', { name: 'Board' })
     const column = (name: string) => board.locator(`[data-column="${name}"]`)
     await expect(board.getByRole('group', { name: 'Todo, 2 items' })).toBeVisible()
@@ -249,5 +247,78 @@ test('the Authors filter shows everyone but me in one click', async ({ page }) =
 
     await page.getByRole('button', { name: 'All authors' }).click()
     await expect(cards).toHaveCount(4)
+    expect(errors).toEqual([])
+})
+
+test('the Workflow board works anonymous, read-only', async ({ page }) => {
+    const errors: string[] = []
+    page.on('pageerror', (e) => errors.push(e.message))
+    const someone = { login: 'bob', avatar_url: 'https://example.invalid/b.png', html_url: '' }
+    const pr = (id: number, title: string) => ({
+        ...issue(id, title),
+        html_url: `https://github.com/acme/widgets/pull/${id}`,
+        pull_request: {}
+    })
+    const issues = [
+        issue(1, 'Crash on startup'),
+        issue(2, 'Add dark mode'),
+        issue(3, 'Document the plugin API'),
+        { ...issue(4, 'Speed up the search'), assignees: [someone] }
+    ]
+    const prs = [pr(5, 'Bump dependencies'), pr(6, 'Faster startup')]
+    await page.route('https://api.github.com/**', (route: Route) => {
+        const url = new URL(route.request().url())
+        const q = url.searchParams.get('q') ?? ''
+        const items = q.includes('is:pull-request') ? prs : issues
+        return url.pathname === '/search/issues'
+            ? route.fulfill({
+                  status: 200,
+                  contentType: 'application/json',
+                  headers: { 'access-control-allow-origin': '*' },
+                  body: JSON.stringify({ total_count: items.length, items })
+              })
+            : route.fulfill({ status: 404, body: '{}' })
+    })
+    await page.setViewportSize({ width: 1600, height: 900 })
+
+    await page.goto('/?sources=org:acme')
+    await expect(page.locator('article')).toHaveCount(6)
+    await page.getByRole('group', { name: 'Layout' }).getByRole('button', { name: 'Board' }).click()
+    const board = page.getByRole('region', { name: 'Board' })
+    // Empty columns are hidden; #1 has a label, #4 an assignee, PRs wait for review.
+    await expect(board.getByRole('group')).toHaveCount(4)
+    for (const name of [
+        'Needs triage, 2 items',
+        'To do, 1 item',
+        'In progress, 1 item',
+        'In review, 2 items'
+    ])
+        await expect(board.getByRole('group', { name })).toBeVisible()
+    await expect(board.locator('[data-column]')).toHaveText([
+        /^Needs triage/,
+        /^To do/,
+        /^In progress/,
+        /^In review/
+    ])
+    await expect(board.locator('article')).toHaveCount(6)
+    await expect(board.locator('[draggable="true"]')).toHaveCount(0)
+    await expect(board).toContainText('dragging cards needs a project board')
+    await expect(page.getByText('needs GitHub Projects')).toHaveCount(0)
+    await expect(board.getByRole('link', { name: 'Open on GitHub' })).toHaveCount(0)
+
+    // BOARD_SHOT=1 saves a screenshot for a visual check (BOARD_SHOT_PATH, else test-results).
+    if (process.env['BOARD_SHOT'] === '1')
+        await page.screenshot({
+            path: process.env['BOARD_SHOT_PATH'] ?? 'test-results/board-workflow.png',
+            fullPage: true
+        })
+
+    // A card opens the item panel as in the list.
+    // Clicked near its edge: the title in the middle is a link to GitHub.
+    await board
+        .locator('article', { hasText: 'Faster startup' })
+        .click({ position: { x: 8, y: 8 } })
+    await expect(page.getByRole('complementary', { name: 'acme/widgets #6' })).toBeVisible()
+
     expect(errors).toEqual([])
 })

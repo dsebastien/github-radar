@@ -1,9 +1,10 @@
 import type { Item, Project, ProjectLink } from './types'
 
 /**
- * The board: the shown items of one GitHub Project (v2), in one column per option of the
- * project's Status field, after a "No status" column. Items in another project or in none
- * are not on it.
+ * The board has two column sources. The Workflow board (the default) puts every shown item in
+ * a column derived from the item itself, read-only. A project board shows the shown items of
+ * one GitHub Project (v2), in one column per option of the project's Status field, after a
+ * "No status" column; items in another project or in none are not on it.
  */
 
 /** Key of the column for items without a Status. Option names are never empty. */
@@ -58,9 +59,80 @@ export function boardProjects(items: Item[]): BoardProject[] {
     )
 }
 
-/** The wanted project if present, else (automatic or gone) the one with the most items. */
-export function chooseProject(projects: BoardProject[], wanted: string): BoardProject | null {
-    return projects.find((p) => p.id === wanted) ?? projects[0] ?? null
+/** What the board shows: the Workflow columns, or the Status columns of one project. */
+export type BoardChoice =
+    | { kind: 'workflow' }
+    | { kind: 'project'; project: BoardProject }
+    /** A project is wanted, but there is no viewer or the token cannot read projects. */
+    | { kind: 'needs-projects' }
+    /** A project is wanted, and the viewer, the permission or the memberships are loading. */
+    | { kind: 'loading' }
+
+/**
+ * The board for the `board` filter value: '' is the Workflow board; a project id is that
+ * project while the shown items are in it, else (gone) the Workflow board again.
+ */
+export function chooseBoard(
+    projects: BoardProject[],
+    wanted: string,
+    items: Item[],
+    ctx: {
+        /** null while the viewer is loading. */
+        viewer: boolean | null
+        projectsAvailable: boolean | null
+        loading: boolean
+    }
+): BoardChoice {
+    if (wanted === '') return { kind: 'workflow' }
+    if (ctx.viewer === null) return { kind: 'loading' }
+    if (!ctx.viewer || ctx.projectsAvailable === false) return { kind: 'needs-projects' }
+    const project = projects.find((p) => p.id === wanted)
+    if (project) return { kind: 'project', project }
+    if (ctx.projectsAvailable === null) return { kind: 'loading' }
+    if (ctx.loading && items.some((i) => i.projects === undefined)) return { kind: 'loading' }
+    return { kind: 'workflow' }
+}
+
+/** The Workflow columns, left to right. */
+export const WORKFLOW_COLUMNS = [
+    'Needs triage',
+    'To do',
+    'In progress',
+    'Draft',
+    'In review',
+    'Changes requested',
+    'Approved',
+    'Done'
+] as const
+export type WorkflowColumn = (typeof WORKFLOW_COLUMNS)[number]
+
+/** The Workflow column of an item, from its state, labels, assignees and review only. */
+export function workflowColumn(item: Item): WorkflowColumn {
+    if (item.state === 'closed') return 'Done'
+    if (item.type === 'pr') {
+        if (item.draft) return 'Draft'
+        if (item.pr?.review === 'changes_requested') return 'Changes requested'
+        if (item.pr?.review === 'approved') return 'Approved'
+        return 'In review'
+    }
+    if (item.assignees.length > 0) return 'In progress'
+    if (item.labels.length === 0) return 'Needs triage'
+    return 'To do'
+}
+
+/** The Workflow board: non-empty columns in workflow order, items kept in their order. */
+export function workflowColumns(items: Item[]): BoardColumn[] {
+    const byName = new Map<string, Item[]>()
+    for (const item of items) {
+        const name = workflowColumn(item)
+        const bucket = byName.get(name)
+        if (bucket) bucket.push(item)
+        else byName.set(name, [item])
+    }
+    return WORKFLOW_COLUMNS.flatMap((name) => {
+        const list = byName.get(name)
+        return list ? [{ key: name, name, optionId: null, droppable: false, items: list }] : []
+    })
 }
 
 /**
@@ -148,18 +220,4 @@ export function revertMove(
     return {
         projects: current.projects.map((l) => (l === link ? { ...l, status: confirmed } : l))
     }
-}
-
-export type BoardState = 'needs-projects' | 'loading' | 'empty' | 'ready'
-
-/** What the board can show for these items. */
-export function boardState(
-    items: Item[],
-    ctx: { viewer: boolean; projectsAvailable: boolean | null; loading: boolean }
-): BoardState {
-    if (!ctx.viewer || ctx.projectsAvailable === false) return 'needs-projects'
-    if (items.some((i) => i.projects && i.projects.length > 0)) return 'ready'
-    if (ctx.projectsAvailable === null) return 'loading'
-    if (ctx.loading && items.some((i) => i.projects === undefined)) return 'loading'
-    return 'empty'
 }
